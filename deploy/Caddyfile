@@ -1,0 +1,28 @@
+# Caddy: автоматический Let's Encrypt HTTPS, HTTP/3 и сжатие (без Cloudflare-прокси!)
+# Замените mineindex.ru на свой домен.
+
+mineindex.ru {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=300; includeSubDomains"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:8080 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    log {
+        output file /var/log/caddy/mineindex.log {
+            roll_size 20mb
+            roll_keep 5
+        }
+    }
+}
+
+www.mineindex.ru {
+    redir https://mineindex.ru{uri} permanent
+}

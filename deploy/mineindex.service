@@ -1,0 +1,21 @@
+[Unit]
+Description=МайнИндекс — мониторинг серверов Minecraft
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mineindex
+Group=mineindex
+WorkingDirectory=/opt/mineindex
+EnvironmentFile=/opt/mineindex/.env
+ExecStart=/opt/mineindex/mcmon -workers 64
+Restart=always
+RestartSec=5
+LimitNOFILE=16384
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/mineindex/data
+
+[Install]
+WantedBy=multi-user.target

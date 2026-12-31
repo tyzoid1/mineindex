@@ -1,0 +1,9 @@
+# Compiled binary & local database
+/mcmon
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.tar.gz
+.env
+backups/

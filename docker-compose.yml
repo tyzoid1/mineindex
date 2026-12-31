@@ -1,0 +1,23 @@
+services:
+  mcmon:
+    build: .
+    container_name: mineindex
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - MCMON_ADDR=${MCMON_ADDR:-:8080}
+      - MCMON_DB=${MCMON_DB:-/app/data/mcmon.db}
+      - MCMON_WEB=${MCMON_WEB:-/app/web}
+      - MCMON_BASE_URL=${MCMON_BASE_URL:-https://your-domain.ru}
+      - MCMON_ADMIN_TOKEN=${MCMON_ADMIN_TOKEN:-}
+      - MCMON_VOTE_SALT=${MCMON_VOTE_SALT:-}
+    volumes:
+      - ./data:/app/data
+    ulimits:
+      nofile:
+        soft: 16384
+        hard: 16384
