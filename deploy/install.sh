@@ -99,8 +99,11 @@ fi
 
 # Отдельный конфиг Nginx (существующие сайты не затрагиваются)
 if [[ -n "${DOMAIN}" ]]; then
-  echo "==> Создаём отдельный конфиг Nginx для ${DOMAIN}..."
-  cat > /etc/nginx/sites-available/mineindex.conf <<EOF
+  if [[ -f /etc/nginx/sites-available/mineindex.conf ]] && grep -q "ssl_certificate" /etc/nginx/sites-available/mineindex.conf; then
+    echo "==> Найден готовый HTTPS-конфиг Nginx для ${DOMAIN} — не перезаписываем."
+  else
+    echo "==> Создаём отдельный конфиг Nginx для ${DOMAIN}..."
+    cat > /etc/nginx/sites-available/mineindex.conf <<EOF
 server {
     listen 80;
     listen [::]:80;
@@ -127,11 +130,12 @@ server {
     }
 }
 EOF
-  ln -sf /etc/nginx/sites-available/mineindex.conf /etc/nginx/sites-enabled/mineindex.conf
-  nginx -t
-  systemctl reload nginx
-  echo "==> Nginx перезагружен. Для HTTPS выполните:"
-  echo "    sudo certbot --nginx -d ${DOMAIN}"
+    ln -sf /etc/nginx/sites-available/mineindex.conf /etc/nginx/sites-enabled/mineindex.conf
+    nginx -t
+    systemctl reload nginx
+    echo "==> Nginx перезагружен. Для HTTPS выполните:"
+    echo "    sudo certbot --nginx -d ${DOMAIN}"
+  fi
 else
   echo "==> Домен не указан — Nginx не менялся. Приложение слушает 127.0.0.1:${PORT}."
 fi

@@ -53,7 +53,6 @@ func (rl *rateLimiter) allow(key string, limit int, windowSec int64) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	// Occasional cleanup so memory stays bounded on busy servers.
 	if len(rl.buckets) > 4096 {
 		for k, ts := range rl.buckets {
 			if len(ts) == 0 || ts[len(ts)-1] <= cutoff {
@@ -122,11 +121,13 @@ func (s *Server) withHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if !strings.HasPrefix(r.URL.Path, "/banner/") {
+			h.Set("X-Frame-Options", "DENY")
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/banner/") {
 			h.Set("Content-Security-Policy", csp)
 		}
 		if strings.HasPrefix(r.URL.Path, "/static/") {
@@ -137,26 +138,28 @@ func (s *Server) withHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) routes() {
-	// Healthcheck for Docker / reverse proxy / uptime monitoring
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 
 	// Public API endpoints
 	s.mux.HandleFunc("GET /api/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/tags", s.handleTags)
+	s.mux.HandleFunc("GET /api/collections", s.handleCollections)
 	s.mux.HandleFunc("GET /api/servers", s.handleListServers)
 	s.mux.HandleFunc("GET /api/servers/{slug}", s.handleGetServer)
 	s.mux.HandleFunc("POST /api/servers/ping", s.handlePingAddress)
 	s.mux.HandleFunc("POST /api/servers", s.handleAddServer)
 	s.mux.HandleFunc("POST /api/servers/{slug}/refresh", s.handleRefreshServer)
 	s.mux.HandleFunc("POST /api/servers/{slug}/vote", s.handleVoteServer)
-	s.mux.HandleFunc("POST /api/boost-requests", s.handleCreateBoostRequest)
+	s.mux.HandleFunc("POST /api/servers/{slug}/suggest", s.handleSuggestServer)
 	s.mux.HandleFunc("POST /api/indexer/bulk", s.handleBulkImport)
+
+	// Live embeddable SVG banner
+	s.mux.HandleFunc("GET /banner/{slug}", s.handleBannerSVG)
 
 	// Admin-token protected maintenance endpoints
 	s.mux.HandleFunc("POST /api/indexer/run", s.requireAdmin(s.handleIndexerRun))
 	s.mux.HandleFunc("POST /api/indexer/discover", s.requireAdmin(s.handleDiscover))
-	s.mux.HandleFunc("GET /api/boost-requests", s.requireAdmin(s.handleListBoostRequests))
-	s.mux.HandleFunc("POST /api/admin/boost", s.requireAdmin(s.handleSetBoost))
+	s.mux.HandleFunc("GET /api/admin/suggestions", s.requireAdmin(s.handleListSuggestions))
 
 	// SEO endpoints
 	s.mux.HandleFunc("GET /sitemap.xml", s.handleSitemap)
@@ -225,6 +228,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"totalServers": st.TotalServers,
+		"queuePending": st.QueuePending,
 		"lastCheck":    st.LastCheckedAt,
 	})
 }
@@ -250,6 +254,10 @@ func (s *Server) handleTags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tags": tags})
 }
 
+func (s *Server) handleCollections(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"items": s.store.GetCollections()})
+}
+
 func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("page"))
@@ -258,11 +266,25 @@ func (s *Server) handleListServers(w http.ResponseWriter, r *http.Request) {
 	maxP, _ := strconv.Atoi(q.Get("maxPlayers"))
 	onlyOnline := q.Get("online") == "1" || q.Get("online") == "true"
 
+	var slugs []string
+	if rawSlugs := strings.TrimSpace(q.Get("slugs")); rawSlugs != "" {
+		for _, part := range strings.Split(rawSlugs, ",") {
+			p := strings.TrimSpace(part)
+			if p != "" {
+				slugs = append(slugs, p)
+			}
+			if len(slugs) >= 60 {
+				break
+			}
+		}
+	}
+
 	res, err := s.store.ListServers(store.ListParams{
 		Query:      q.Get("q"),
 		Tag:        q.Get("tag"),
 		Edition:    q.Get("edition"),
 		Region:     q.Get("region"),
+		Slugs:      slugs,
 		MinPlayers: minP,
 		MaxPlayers: maxP,
 		OnlyOnline: onlyOnline,
@@ -285,7 +307,6 @@ func (s *Server) handleGetServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Auto-reping on demand if last check is older than 60s
 	refreshed := false
 	if r.URL.Query().Get("live") != "0" && time.Since(srv.LastCheckedAt) > 60*time.Second {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -293,6 +314,8 @@ func (s *Server) handleGetServer(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		tags := indexer.ClassifyTags(res, srv.Name, srv.Description, nil)
 		if outcome, uerr := s.store.UpsertFromPing(res, srv.Name, srv.Region, srv.Source, srv.Description, srv.Website, tags); uerr == nil {
+			soc := indexer.ExtractSocials(store.Socials{Website: srv.Website, Discord: srv.Discord, Telegram: srv.Telegram, VK: srv.VK, YouTube: srv.YouTube}, res.MOTD)
+			s.store.SetSocials(outcome.Server.ID, soc)
 			srv, _ = s.store.GetServerByID(outcome.Server.ID, true)
 			refreshed = true
 		}
@@ -303,17 +326,19 @@ func (s *Server) handleGetServer(w http.ResponseWriter, r *http.Request) {
 		rangeKey = "24h"
 	}
 	history, _ := s.store.GetHistory(srv.ID, rangeKey)
+	similar, _ := s.store.GetSimilarServers(srv.ID, 6)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"server":    srv,
 		"history":   history,
+		"similar":   similar,
 		"range":     rangeKey,
 		"refreshed": refreshed,
 	})
 }
 
 func (s *Server) handleRefreshServer(w http.ResponseWriter, r *http.Request) {
-	if !s.checkRate(w, r, "refresh", 10, 60) {
+	if !s.checkRate(w, r, "refresh", 30, 60) {
 		return
 	}
 	slug := r.PathValue("slug")
@@ -331,6 +356,9 @@ func (s *Server) handleRefreshServer(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	soc := indexer.ExtractSocials(store.Socials{Website: srv.Website, Discord: srv.Discord, Telegram: srv.Telegram, VK: srv.VK, YouTube: srv.YouTube}, res.MOTD)
+	s.store.SetSocials(outcome.Server.ID, soc)
+
 	updated, _ := s.store.GetServerByID(outcome.Server.ID, true)
 	history, _ := s.store.GetHistory(updated.ID, "24h")
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -370,47 +398,52 @@ func (s *Server) handleVoteServer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) handleCreateBoostRequest(w http.ResponseWriter, r *http.Request) {
-	if !s.checkRate(w, r, "boost_req", 5, 60) {
+func (s *Server) handleSuggestServer(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRate(w, r, "suggest", 6, 60) {
+		return
+	}
+	slug := r.PathValue("slug")
+	if _, err := s.store.GetServerBySlug(slug, false); err != nil {
+		writeJSONError(w, http.StatusNotFound, "Сервер не найден")
 		return
 	}
 	var body struct {
-		ServerAddress string `json:"serverAddress"`
-		Plan          string `json:"plan"`
-		Contact       string `json:"contact"`
-		Comment       string `json:"comment"`
+		Website     string `json:"website"`
+		Discord     string `json:"discord"`
+		Telegram    string `json:"telegram"`
+		VK          string `json:"vk"`
+		YouTube     string `json:"youtube"`
+		Description string `json:"description"`
+		Contact     string `json:"contact"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "Некорректный формат заявки")
+		writeJSONError(w, http.StatusBadRequest, "Некорректный формат данных")
 		return
 	}
-	if _, _, _, ok := mcping.ParseAddress(strings.TrimSpace(body.ServerAddress)); !ok {
-		writeJSONError(w, http.StatusBadRequest, "Укажите корректный адрес сервера (например: play.myserver.ru)")
+	soc := store.Socials{
+		Website:  indexer.SafeURL(body.Website),
+		Discord:  indexer.SafeURL(body.Discord),
+		Telegram: indexer.SafeURL(body.Telegram),
+		VK:       indexer.SafeURL(body.VK),
+		YouTube:  indexer.SafeURL(body.YouTube),
+	}
+	if soc.Website == "" && soc.Discord == "" && soc.Telegram == "" && soc.VK == "" && soc.YouTube == "" && strings.TrimSpace(body.Description) == "" {
+		writeJSONError(w, http.StatusBadRequest, "Заполните хотя бы одно поле (соцсеть, сайт или описание)")
 		return
 	}
-	if strings.TrimSpace(body.Contact) == "" {
-		writeJSONError(w, http.StatusBadRequest, "Оставьте контакт (Telegram или email) для связи")
-		return
-	}
-	plan := strings.TrimSpace(body.Plan)
-	switch plan {
-	case "start", "highlight", "top":
-	default:
-		plan = "highlight"
-	}
-	req, err := s.store.CreateBoostRequest(body.ServerAddress, plan, body.Contact, body.Comment)
+	item, err := s.store.CreateSuggestion(slug, soc, body.Description, body.Contact)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Не удалось сохранить заявку")
+		writeJSONError(w, http.StatusInternalServerError, "Не удалось сохранить предложение")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"request": req,
-		"message": "Заявка принята! Мы свяжемся с вами для подключения продвижения.",
+		"message":    "Спасибо! Предложение отправлено на проверку.",
+		"suggestion": item,
 	})
 }
 
-func (s *Server) handleListBoostRequests(w http.ResponseWriter, r *http.Request) {
-	items, err := s.store.ListBoostRequests(50)
+func (s *Server) handleListSuggestions(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListSuggestions(50)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -418,24 +451,8 @@ func (s *Server) handleListBoostRequests(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (s *Server) handleSetBoost(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Slug  string `json:"slug"`
-		Score int    `json:"score"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || body.Slug == "" {
-		writeJSONError(w, http.StatusBadRequest, "Укажите slug и score")
-		return
-	}
-	if err := s.store.SetBoostScore(body.Slug, body.Score); err != nil {
-		writeJSONError(w, http.StatusNotFound, "Сервер не найден")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "slug": body.Slug, "score": body.Score})
-}
-
 func (s *Server) handlePingAddress(w http.ResponseWriter, r *http.Request) {
-	if !s.checkRate(w, r, "ping", 20, 60) {
+	if !s.checkRate(w, r, "ping", 25, 60) {
 		return
 	}
 	var body struct {
@@ -464,10 +481,12 @@ func (s *Server) handlePingAddress(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	res := mcping.Ping(ctx, addr, ed, 4500*time.Millisecond)
 	tags := indexer.ClassifyTags(res, "", "", nil)
+	soc := indexer.ExtractSocials(store.Socials{}, res.MOTD)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"result":        res,
 		"suggestedTags": tags,
+		"socials":       soc,
 	})
 }
 
@@ -482,6 +501,10 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		Region      string   `json:"region"`
 		Description string   `json:"description"`
 		Website     string   `json:"website"`
+		Discord     string   `json:"discord"`
+		Telegram    string   `json:"telegram"`
+		VK          string   `json:"vk"`
+		YouTube     string   `json:"youtube"`
 		Tags        []string `json:"tags"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body); err != nil {
@@ -510,15 +533,77 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	soc := indexer.ExtractSocials(store.Socials{
+		Website: body.Website, Discord: body.Discord, Telegram: body.Telegram, VK: body.VK, YouTube: body.YouTube,
+	}, res.MOTD, body.Description)
+
 	tags := indexer.ClassifyTags(res, body.Name, body.Description, body.Tags)
-	outcome, err := s.store.UpsertFromPing(res, body.Name, region, "user-submit", body.Description, body.Website, tags)
+	outcome, err := s.store.UpsertFromPing(res, body.Name, region, "user-submit", body.Description, soc.Website, tags)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.store.SetSocials(outcome.Server.ID, soc)
 	full, _ := s.store.GetServerByID(outcome.Server.ID, true)
 	outcome.Server = full
 	writeJSON(w, http.StatusOK, outcome)
+}
+
+func (s *Server) handleBannerSVG(w http.ResponseWriter, r *http.Request) {
+	rawSlug := r.PathValue("slug")
+	slug := strings.TrimSuffix(rawSlug, ".svg")
+	srv, err := s.store.GetServerBySlug(slug, false)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	statusColor := "#ef4444"
+	statusLabel := "OFFLINE"
+	playersStr := "0"
+	if srv.Online {
+		statusColor = "#22c55e"
+		statusLabel = fmt.Sprintf("%d мс", srv.LatencyMs)
+		playersStr = fmt.Sprintf("%d / %d", srv.PlayersOnline, srv.PlayersMax)
+	}
+	name := html.EscapeString(truncateRunes(srv.Name, 26))
+	addr := html.EscapeString(truncateRunes(srv.PrimaryAddress, 32))
+	ed := "JAVA"
+	if srv.Edition == "bedrock" {
+		ed = "BEDROCK"
+	}
+
+	svg := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="468" height="64" viewBox="0 0 468 64" role="img" aria-label="%s">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%%" stop-color="#0f1713"/>
+      <stop offset="100%%" stop-color="#16241d"/>
+    </linearGradient>
+  </defs>
+  <rect width="468" height="64" rx="12" fill="url(#bg)"/>
+  <rect x="0.75" y="0.75" width="466.5" height="62.5" rx="11.25" fill="none" stroke="#283d32" stroke-width="1.5"/>
+  <rect x="12" y="14" width="36" height="36" rx="8" fill="#15803d"/>
+  <rect x="20" y="21" width="7" height="7" rx="1.5" fill="#fff"/>
+  <rect x="33" y="21" width="7" height="7" rx="1.5" fill="#fff"/>
+  <rect x="26.5" y="31" width="7" height="8" rx="1.5" fill="#fff"/>
+  <text x="60" y="28" fill="#eef3f0" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="16" font-weight="800">%s</text>
+  <text x="60" y="47" fill="#94a39b" font-family="ui-monospace,SFMono-Regular,monospace" font-size="12" font-weight="600">%s</text>
+  <rect x="292" y="12" width="164" height="40" rx="8" fill="#0b110e" stroke="#24352c"/>
+  <circle cx="308" cy="32" r="4.5" fill="%s"/>
+  <text x="320" y="30" fill="#eef3f0" font-family="ui-monospace,SFMono-Regular,monospace" font-size="13" font-weight="700">%s</text>
+  <text x="320" y="45" fill="#7f9389" font-family="system-ui,sans-serif" font-size="10" font-weight="600">%s · %s</text>
+</svg>`, name, name, addr, statusColor, playersStr, ed, html.EscapeString(statusLabel))
+
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=120")
+	_, _ = w.Write([]byte(svg))
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max-1]) + "…"
 }
 
 func (s *Server) handleIndexerRun(w http.ResponseWriter, r *http.Request) {
@@ -536,7 +621,7 @@ func (s *Server) handleIndexerRun(w http.ResponseWriter, r *http.Request) {
 		if mode == "seed" {
 			s.indexer.SeedAndIndex(ctx)
 		} else {
-			s.indexer.PollDue(ctx, 200)
+			s.indexer.PollDue(ctx, 250)
 		}
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]any{
@@ -555,17 +640,22 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 	}
 	pages, _ := strconv.Atoi(r.URL.Query().Get("pages"))
 	if pages <= 0 || pages > 60 {
-		pages = 40
+		pages = 28
+	}
+	topgPages, _ := strconv.Atoi(r.URL.Query().Get("topg"))
+	if topgPages <= 0 || topgPages > 240 {
+		topgPages = 60
 	}
 	includeGlobal := r.URL.Query().Get("global") != "0"
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
-		s.indexer.DiscoverFromOpenSources(ctx, pages, includeGlobal)
+		s.indexer.DiscoverExtended(ctx, pages, topgPages, includeGlobal, true)
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"message": "Запустили сбор серверов из открытых источников",
 		"pages":   pages,
+		"topg":    topgPages,
 		"global":  includeGlobal,
 	})
 }
@@ -627,9 +717,10 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 
 	entries := []urlEntry{
 		{Loc: s.baseURL + "/", ChangeFreq: "hourly", Priority: "1.0"},
+		{Loc: s.baseURL + "/collections", ChangeFreq: "daily", Priority: "0.9"},
+		{Loc: s.baseURL + "/favorites", ChangeFreq: "weekly", Priority: "0.4"},
 		{Loc: s.baseURL + "/check", ChangeFreq: "weekly", Priority: "0.7"},
 		{Loc: s.baseURL + "/add", ChangeFreq: "weekly", Priority: "0.7"},
-		{Loc: s.baseURL + "/promote", ChangeFreq: "weekly", Priority: "0.6"},
 	}
 
 	if tags, err := s.store.ListTags(); err == nil {
@@ -682,15 +773,15 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	st, _ := s.store.GetStats()
-	title := fmt.Sprintf("МайнИндекс — рейтинг %d серверов Майнкрафт с живым онлайном", st.TotalServers)
-	desc := fmt.Sprintf("Выбирайте лучшие сервера Minecraft Java и Bedrock. Сейчас играют %d человек. Удобный поиск по режимам, графики онлайна, голосование и проверка IP.", st.TotalPlayers)
+	title := fmt.Sprintf("МайнИндекс — %d серверов Майнкрафт с живым онлайном", st.TotalServers)
+	desc := fmt.Sprintf("Каталог серверов Minecraft Java и Bedrock. Сейчас играют %d человек. Поиск по режимам, графики онлайна, подборки, соцсети, голосование и проверка IP.", st.TotalPlayers)
 	canonical := s.baseURL + r.URL.Path
 
 	path := r.URL.Path
 	if strings.HasPrefix(path, "/server/") {
 		slug := strings.Trim(strings.TrimPrefix(path, "/server/"), "/")
 		if srv, err := s.store.GetServerBySlug(slug, true); err == nil {
-			title = fmt.Sprintf("%s (%s) — онлайн, график и IP | МайнИндекс", srv.Name, srv.PrimaryAddress)
+			title = fmt.Sprintf("%s (%s) — онлайн, график, IP и соцсети | МайнИндекс", srv.Name, srv.PrimaryAddress)
 			desc = fmt.Sprintf("Сервер Майнкрафт %s: сейчас играют %d из %d, пинг %d мс. %s", srv.Name, srv.PlayersOnline, srv.PlayersMax, srv.LatencyMs, srv.MOTD)
 		}
 	} else if strings.HasPrefix(path, "/tag/") {
@@ -699,20 +790,23 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 			for _, t := range tags {
 				if t.Slug == slug {
 					title = fmt.Sprintf("Сервера Майнкрафт «%s» — %d серверов онлайн | МайнИндекс", t.Name, t.Count)
-					desc = fmt.Sprintf("Подборка серверов Minecraft в режиме «%s». Живой онлайн, графики, голоса игроков и удобные адреса для входа.", t.Name)
+					desc = fmt.Sprintf("Подборка серверов Minecraft в режиме «%s». Живой онлайн, графики, голоса игроков и адреса для входа.", t.Name)
 					break
 				}
 			}
 		}
+	} else if path == "/collections" {
+		title = "Подборки серверов Майнкрафт | МайнИндекс"
+		desc = "Лучшие тематические подборки серверов Minecraft: Россия и СНГ, низкий пинг, анархия, SMP, моды и Bedrock."
+	} else if path == "/favorites" {
+		title = "Избранные сервера | МайнИндекс"
+		desc = "Сохранённые сервера Minecraft с живым обновлением онлайна."
 	} else if path == "/check" {
 		title = "Проверить сервер Майнкрафт по IP | МайнИндекс"
-		desc = "Быстрая проверка любого сервера Minecraft Java и Bedrock: онлайн, версия, описание и пинг."
+		desc = "Быстрая проверка любого сервера Minecraft Java и Bedrock: онлайн, версия, описание, соцсети и пинг."
 	} else if path == "/add" {
 		title = "Добавить сервер Майнкрафт | МайнИндекс"
-		desc = "Бесплатно добавьте свой сервер Minecraft в рейтинг МайнИндекс — с графиками онлайна и голосованием игроков."
-	} else if path == "/promote" {
-		title = "Продвижение сервера Майнкрафт | МайнИндекс"
-		desc = "Выделение и подъём вашего сервера Minecraft в каталоге МайнИндекс без навязчивых баннеров."
+		desc = "Бесплатно добавьте свой сервер Minecraft с графиками онлайна, соцсетями, баннером и голосованием."
 	}
 
 	jsonLD, _ := json.Marshal(map[string]any{

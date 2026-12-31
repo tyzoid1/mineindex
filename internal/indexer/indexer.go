@@ -282,16 +282,27 @@ func (idx *Indexer) BulkImport(ctx context.Context, addresses []string, region, 
 	}
 }
 
-// StartLoop runs background polling every minute using tiered server intervals.
+// StartLoop runs background polling every minute using tiered server intervals,
+// plus gently drains discovery_queue so the server catalog keeps growing on modest VPS hardware.
 func (idx *Indexer) StartLoop(ctx context.Context) {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
+	var tick int
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			idx.PollDue(ctx, 300)
+			tick++
+			idx.PollDue(ctx, 250)
+			if !idx.Status().Running {
+				if st, err := idx.store.GetStats(); err == nil && st.QueuePending > 0 {
+					idx.DrainQueue(ctx, 60)
+				} else if tick%720 == 1 {
+					// Auto-harvest fresh public candidates into the queue every 12h without heavy burst sweeping.
+					go idx.DiscoverExtended(ctx, 28, 60, true, false)
+				}
+			}
 		}
 	}
 }

@@ -62,6 +62,10 @@ type Server struct {
 	CreatedAt      time.Time     `json:"createdAt"`
 	Description    string        `json:"description,omitempty"`
 	Website        string        `json:"website,omitempty"`
+	Discord        string        `json:"discord,omitempty"`
+	Telegram       string        `json:"telegram,omitempty"`
+	VK             string        `json:"vk,omitempty"`
+	YouTube        string        `json:"youtube,omitempty"`
 }
 
 type Mirror struct {
@@ -93,6 +97,7 @@ type ListParams struct {
 	Tag        string
 	Edition    string
 	Region     string
+	Slugs      []string
 	MinPlayers int
 	MaxPlayers int
 	OnlyOnline bool
@@ -120,6 +125,7 @@ type Stats struct {
 	TotalSamples   int       `json:"totalSamples"`
 	FakeFlagged    int       `json:"fakeFlagged"`
 	AvgLatencyMs   int       `json:"avgLatencyMs"`
+	QueuePending   int       `json:"queuePending"`
 	LastCheckedAt  time.Time `json:"lastCheckedAt"`
 	SourcesCount   int       `json:"sourcesCount"`
 }
@@ -146,6 +152,55 @@ type BoostRequest struct {
 	Comment       string    `json:"comment,omitempty"`
 	Status        string    `json:"status"`
 	CreatedAt     time.Time `json:"createdAt"`
+}
+
+type Socials struct {
+	Website  string `json:"website,omitempty"`
+	Discord  string `json:"discord,omitempty"`
+	Telegram string `json:"telegram,omitempty"`
+	VK       string `json:"vk,omitempty"`
+	YouTube  string `json:"youtube,omitempty"`
+}
+
+type ServerSuggestion struct {
+	ID          int64     `json:"id"`
+	ServerSlug  string    `json:"serverSlug"`
+	Website     string    `json:"website,omitempty"`
+	Discord     string    `json:"discord,omitempty"`
+	Telegram    string    `json:"telegram,omitempty"`
+	VK          string    `json:"vk,omitempty"`
+	YouTube     string    `json:"youtube,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Contact     string    `json:"contact,omitempty"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+type QueueCandidate struct {
+	Address     string
+	Name        string
+	Region      string
+	Edition     string
+	Source      string
+	Description string
+	Website     string
+	Discord     string
+	Telegram    string
+	VK          string
+	YouTube     string
+	TagsCSV     string
+	Tries       int
+}
+
+type CollectionCard struct {
+	Key          string   `json:"key"`
+	Title        string   `json:"title"`
+	Subtitle     string   `json:"subtitle"`
+	FilterQuery  string   `json:"filterQuery"`
+	ServerCount  int      `json:"serverCount"`
+	PlayersTotal int      `json:"playersTotal"`
+	PreviewIcons []string `json:"previewIcons"`
+	PreviewNames []string `json:"previewNames"`
 }
 
 func Open(path string) (*Store, error) {
@@ -262,14 +317,53 @@ CREATE TABLE IF NOT EXISTS boost_requests (
 	status TEXT NOT NULL DEFAULT 'new',
 	created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS server_suggestions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	server_slug TEXT NOT NULL,
+	website TEXT NOT NULL DEFAULT '',
+	discord TEXT NOT NULL DEFAULT '',
+	telegram TEXT NOT NULL DEFAULT '',
+	vk TEXT NOT NULL DEFAULT '',
+	youtube TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	contact TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'new',
+	created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS discovery_queue (
+	address TEXT PRIMARY KEY,
+	name TEXT NOT NULL DEFAULT '',
+	region TEXT NOT NULL DEFAULT 'global',
+	edition TEXT NOT NULL DEFAULT 'java',
+	source TEXT NOT NULL DEFAULT 'discover',
+	description TEXT NOT NULL DEFAULT '',
+	website TEXT NOT NULL DEFAULT '',
+	discord TEXT NOT NULL DEFAULT '',
+	telegram TEXT NOT NULL DEFAULT '',
+	vk TEXT NOT NULL DEFAULT '',
+	youtube TEXT NOT NULL DEFAULT '',
+	tags_csv TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL DEFAULT 'pending',
+	tries INTEGER NOT NULL DEFAULT 0,
+	last_try_at INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_queue_state ON discovery_queue(state, tries, created_at);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
-	// Idempotent column upgrades for existing SQLite databases.
+	// Idempotent column upgrades for existing SQLite databases (zero data loss on VPS upgrades!).
 	for _, stmt := range []string{
 		`ALTER TABLE servers ADD COLUMN votes_total INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE servers ADD COLUMN votes_month INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE servers ADD COLUMN discord TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE servers ADD COLUMN telegram TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE servers ADD COLUMN vk TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE servers ADD COLUMN youtube TEXT NOT NULL DEFAULT ''`,
 	} {
 		_, err := s.db.Exec(stmt)
 		if err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
@@ -647,6 +741,14 @@ func (s *Store) ListServers(p ListParams) (ListResult, error) {
 		where = append(where, `s.region = ?`)
 		args = append(args, reg)
 	}
+	if len(p.Slugs) > 0 {
+		ph := make([]string, len(p.Slugs))
+		for i, sl := range p.Slugs {
+			ph[i] = "?"
+			args = append(args, sl)
+		}
+		where = append(where, `s.slug IN (`+strings.Join(ph, ",")+`)`)
+	}
 	if p.OnlyOnline {
 		where = append(where, `s.online = 1`)
 	}
@@ -688,7 +790,8 @@ func (s *Store) ListServers(p ListParams) (ListResult, error) {
 		       s.motd, s.motd_html, s.favicon, s.favicon_hash, s.latency_ms,
 		       s.checks_total, s.checks_online, s.modded, s.mod_count, s.boost_score,
 		       s.votes_total, s.votes_month,
-		       s.description, s.website, s.last_checked_at, s.created_at,
+		       s.description, s.website, s.discord, s.telegram, s.vk, s.youtube,
+		       s.last_checked_at, s.created_at,
 		       (SELECT COUNT(*) FROM server_mirrors m WHERE m.server_id = s.id) AS mirror_count
 		FROM servers s
 		WHERE %s
@@ -758,7 +861,8 @@ func (s *Store) GetServerByID(id int64, includeMirrors bool) (Server, error) {
 		       s.motd, s.motd_html, s.favicon, s.favicon_hash, s.latency_ms,
 		       s.checks_total, s.checks_online, s.modded, s.mod_count, s.boost_score,
 		       s.votes_total, s.votes_month,
-		       s.description, s.website, s.last_checked_at, s.created_at,
+		       s.description, s.website, s.discord, s.telegram, s.vk, s.youtube,
+		       s.last_checked_at, s.created_at,
 		       (SELECT COUNT(*) FROM server_mirrors m WHERE m.server_id = s.id) AS mirror_count
 		FROM servers s
 		WHERE s.id = ?
@@ -795,6 +899,9 @@ func (s *Store) GetHistory(serverID int64, rangeKey string) ([]SamplePoint, erro
 	case "30d":
 		dur = 30 * 24 * time.Hour
 		bucketSec = 6 * 3600
+	case "all":
+		dur = 90 * 24 * time.Hour
+		bucketSec = 12 * 3600
 	default:
 		dur = 24 * time.Hour
 		bucketSec = 0 // raw samples
@@ -893,6 +1000,7 @@ func (s *Store) GetStats() (Stats, error) {
 		st.MirrorsMerged = st.TotalMirrors - st.TotalServers
 	}
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM online_samples`).Scan(&st.TotalSamples)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM discovery_queue WHERE state = 'pending'`).Scan(&st.QueuePending)
 	return st, nil
 }
 
@@ -1007,6 +1115,244 @@ func (s *Store) SetBoostScore(slug string, score int) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// SetSocials fills empty social/website fields for a server without overwriting existing curated values.
+func (s *Store) SetSocials(serverID int64, soc Socials) {
+	if soc.Website == "" && soc.Discord == "" && soc.Telegram == "" && soc.VK == "" && soc.YouTube == "" {
+		return
+	}
+	_, _ = s.db.Exec(`
+		UPDATE servers SET
+			website  = CASE WHEN website = '' AND ? != '' THEN ? ELSE website END,
+			discord  = CASE WHEN discord = '' AND ? != '' THEN ? ELSE discord END,
+			telegram = CASE WHEN telegram = '' AND ? != '' THEN ? ELSE telegram END,
+			vk       = CASE WHEN vk = '' AND ? != '' THEN ? ELSE vk END,
+			youtube  = CASE WHEN youtube = '' AND ? != '' THEN ? ELSE youtube END
+		WHERE id = ?
+	`,
+		soc.Website, soc.Website,
+		soc.Discord, soc.Discord,
+		soc.Telegram, soc.Telegram,
+		soc.VK, soc.VK,
+		soc.YouTube, soc.YouTube,
+		serverID,
+	)
+}
+
+// CreateSuggestion stores a player/owner update request (socials/description) for moderation.
+func (s *Store) CreateSuggestion(slug string, soc Socials, desc, contact string) (ServerSuggestion, error) {
+	now := time.Now().UTC()
+	res, err := s.db.Exec(`
+		INSERT INTO server_suggestions (server_slug, website, discord, telegram, vk, youtube, description, contact, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)
+	`, slug, soc.Website, soc.Discord, soc.Telegram, soc.VK, soc.YouTube, strings.TrimSpace(desc), strings.TrimSpace(contact), now.Unix())
+	if err != nil {
+		return ServerSuggestion{}, err
+	}
+	id, _ := res.LastInsertId()
+	return ServerSuggestion{
+		ID: id, ServerSlug: slug,
+		Website: soc.Website, Discord: soc.Discord, Telegram: soc.Telegram, VK: soc.VK, YouTube: soc.YouTube,
+		Description: strings.TrimSpace(desc), Contact: strings.TrimSpace(contact), Status: "new", CreatedAt: now,
+	}, nil
+}
+
+// ListSuggestions returns pending owner/player edit suggestions (admin-protected).
+func (s *Store) ListSuggestions(limit int) ([]ServerSuggestion, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+		SELECT id, server_slug, website, discord, telegram, vk, youtube, description, contact, status, created_at
+		FROM server_suggestions ORDER BY created_at DESC LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ServerSuggestion, 0)
+	for rows.Next() {
+		var it ServerSuggestion
+		var ts int64
+		if rows.Scan(&it.ID, &it.ServerSlug, &it.Website, &it.Discord, &it.Telegram, &it.VK, &it.YouTube, &it.Description, &it.Contact, &it.Status, &ts) == nil {
+			it.CreatedAt = time.Unix(ts, 0).UTC()
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+// EnqueueCandidates inserts candidate hosts into the persistent discovery_queue (skips already-known mirrors/hosts).
+func (s *Store) EnqueueCandidates(items []QueueCandidate) (added int) {
+	if len(items) == 0 {
+		return 0
+	}
+	now := time.Now().UTC().Unix()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0
+	}
+	stmt, err := tx.Prepare(`
+		INSERT OR IGNORE INTO discovery_queue (
+			address, name, region, edition, source, description, website, discord, telegram, vk, youtube, tags_csv, state, tries, last_try_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, 0, ?)
+	`)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0
+	}
+	defer stmt.Close()
+	for _, c := range items {
+		addr := strings.ToLower(strings.TrimSpace(c.Address))
+		if addr == "" {
+			continue
+		}
+		res, ierr := stmt.Exec(addr, c.Name, c.Region, c.Edition, c.Source, c.Description, c.Website, c.Discord, c.Telegram, c.VK, c.YouTube, c.TagsCSV, now)
+		if ierr == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				added++
+			}
+		}
+	}
+	_ = tx.Commit()
+	return added
+}
+
+// DequeueCandidates fetches pending candidate hosts ready to be pinged.
+func (s *Store) DequeueCandidates(limit int) ([]QueueCandidate, error) {
+	if limit <= 0 {
+		limit = 60
+	}
+	rows, err := s.db.Query(`
+		SELECT address, name, region, edition, source, description, website, discord, telegram, vk, youtube, tags_csv, tries
+		FROM discovery_queue
+		WHERE state = 'pending' AND tries < 2
+		ORDER BY CASE WHEN region = 'ru' THEN 0 ELSE 1 END, tries ASC, created_at ASC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueueCandidate
+	for rows.Next() {
+		var c QueueCandidate
+		if rows.Scan(&c.Address, &c.Name, &c.Region, &c.Edition, &c.Source, &c.Description, &c.Website, &c.Discord, &c.Telegram, &c.VK, &c.YouTube, &c.TagsCSV, &c.Tries) == nil {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// MarkQueueResult marks a candidate as done (online) or failed/retried (offline).
+func (s *Store) MarkQueueResult(address string, online bool) {
+	now := time.Now().UTC().Unix()
+	if online {
+		_, _ = s.db.Exec(`UPDATE discovery_queue SET state = 'done', tries = tries + 1, last_try_at = ? WHERE address = ?`, now, address)
+		return
+	}
+	_, _ = s.db.Exec(`
+		UPDATE discovery_queue
+		SET tries = tries + 1,
+		    last_try_at = ?,
+		    state = CASE WHEN tries + 1 >= 2 THEN 'offline' ELSE 'pending' END
+		WHERE address = ?
+	`, now, address)
+}
+
+// GetSimilarServers returns online servers sharing gameplay mode tags with the given server.
+func (s *Store) GetSimilarServers(serverID int64, limit int) ([]Server, error) {
+	if limit <= 0 || limit > 12 {
+		limit = 6
+	}
+	rows, err := s.db.Query(`
+		SELECT s.id, s.slug, s.name, s.primary_address, s.edition, s.region, s.source,
+		       s.resolved_ip, s.connect_port, s.online, s.players_online, s.players_max,
+		       s.fair_players, s.fake_flag, s.peak_players, s.version, s.protocol,
+		       s.motd, s.motd_html, s.favicon, s.favicon_hash, s.latency_ms,
+		       s.checks_total, s.checks_online, s.modded, s.mod_count, s.boost_score,
+		       s.votes_total, s.votes_month,
+		       s.description, s.website, s.discord, s.telegram, s.vk, s.youtube,
+		       s.last_checked_at, s.created_at,
+		       (SELECT COUNT(*) FROM server_mirrors m WHERE m.server_id = s.id) AS mirror_count
+		FROM servers s
+		WHERE s.id != ? AND s.online = 1
+		  AND EXISTS (
+		    SELECT 1 FROM server_tags st1
+		    JOIN server_tags st2 ON st1.tag_slug = st2.tag_slug
+		    WHERE st1.server_id = ? AND st2.server_id = s.id
+		      AND st1.tag_slug NOT IN ('java', 'bedrock', 'crossplay')
+		  )
+		ORDER BY (
+		  SELECT COUNT(*) FROM server_tags st1
+		  JOIN server_tags st2 ON st1.tag_slug = st2.tag_slug
+		  WHERE st1.server_id = ? AND st2.server_id = s.id
+		    AND st1.tag_slug NOT IN ('java', 'bedrock', 'crossplay')
+		) DESC, s.fair_players DESC
+		LIMIT ?
+	`, serverID, serverID, serverID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]Server, 0, limit)
+	ids := make([]int64, 0, limit)
+	for rows.Next() {
+		srv, err := scanServerRow(rows)
+		if err == nil {
+			items = append(items, srv)
+			ids = append(ids, srv.ID)
+		}
+	}
+	if len(ids) > 0 {
+		tm := s.loadTagsForIDs(ids)
+		for i := range items {
+			items[i].Tags = tm[items[i].ID]
+		}
+	}
+	return items, nil
+}
+
+// GetCollections returns curated dynamic collections with live stats and preview icons.
+func (s *Store) GetCollections() []CollectionCard {
+	defs := []struct {
+		key, title, subtitle, filterQuery, whereSQL, orderSQL string
+	}{
+		{"ru-top", "Топ России и СНГ", "Самые активные русскоязычные проекты прямо сейчас", "region=ru&sort=fair", "region = 'ru' AND online = 1", "fair_players DESC"},
+		{"low-ping", "Минимальный пинг", "Быстрый отклик без лагов и задержек", "sort=latency&online=1", "online = 1 AND latency_ms > 0 AND latency_ms <= 50", "latency_ms ASC, fair_players DESC"},
+		{"anarchy-grief", "Анархия и Гриф", "Рейды, кланы, ивенты и динамичное PvP", "tag=anarchy", "online = 1 AND EXISTS (SELECT 1 FROM server_tags st WHERE st.server_id = servers.id AND st.tag_slug IN ('anarchy','grief'))", "fair_players DESC"},
+		{"smp-vanilla", "SMP и Ванильные", "Спокойное выживание с комьюнити и без лишнего доната", "tag=smp", "online = 1 AND EXISTS (SELECT 1 FROM server_tags st WHERE st.server_id = servers.id AND st.tag_slug IN ('smp','vanilla'))", "fair_players DESC"},
+		{"modded", "С модами и RPG", "Cobblemon, техносборки и авторские миры", "tag=modded", "online = 1 AND EXISTS (SELECT 1 FROM server_tags st WHERE st.server_id = servers.id AND st.tag_slug IN ('modded','cobblemon','rpg'))", "fair_players DESC"},
+		{"bedrock", "Bedrock (телефон и ПК)", "Кроссплей-сервера и проекты для Bedrock Edition", "edition=bedrock", "online = 1 AND edition = 'bedrock'", "fair_players DESC"},
+		{"networks", "Крупные сети", "Большие проекты с несколькими адресами входа", "sort=mirrors", "online = 1 AND (SELECT COUNT(*) FROM server_mirrors m WHERE m.server_id = servers.id) >= 2", "(SELECT COUNT(*) FROM server_mirrors m WHERE m.server_id = servers.id) DESC, fair_players DESC"},
+		{"fresh", "Недавно добавлены", "Новые живые сервера, найденные в каталоге", "sort=newest", "online = 1", "created_at DESC, fair_players DESC"},
+	}
+
+	out := make([]CollectionCard, 0, len(defs))
+	for _, d := range defs {
+		c := CollectionCard{
+			Key: d.key, Title: d.title, Subtitle: d.subtitle, FilterQuery: d.filterQuery,
+			PreviewIcons: []string{}, PreviewNames: []string{},
+		}
+		_ = s.db.QueryRow(fmt.Sprintf(`SELECT COUNT(*), COALESCE(SUM(fair_players), 0) FROM servers WHERE %s`, d.whereSQL)).Scan(&c.ServerCount, &c.PlayersTotal)
+		if c.ServerCount == 0 {
+			continue
+		}
+		rows, err := s.db.Query(fmt.Sprintf(`SELECT name, favicon FROM servers WHERE %s ORDER BY %s LIMIT 3`, d.whereSQL, d.orderSQL))
+		if err == nil {
+			for rows.Next() {
+				var name, fav string
+				if rows.Scan(&name, &fav) == nil {
+					c.PreviewNames = append(c.PreviewNames, name)
+					c.PreviewIcons = append(c.PreviewIcons, fav)
+				}
+			}
+			_ = rows.Close()
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 type PollTarget struct {
@@ -1188,7 +1534,8 @@ func scanServerRow(r rowScanner) (Server, error) {
 		&srv.MOTD, &srv.MOTDHTML, &srv.Favicon, &srv.FaviconHash, &srv.LatencyMs,
 		&srv.ChecksTotal, &srv.ChecksOnline, &moddedInt, &srv.ModCount, &srv.BoostScore,
 		&srv.VotesTotal, &srv.VotesMonth,
-		&srv.Description, &srv.Website, &lastTS, &createdTS, &srv.MirrorCount,
+		&srv.Description, &srv.Website, &srv.Discord, &srv.Telegram, &srv.VK, &srv.YouTube,
+		&lastTS, &createdTS, &srv.MirrorCount,
 	)
 	if err != nil {
 		return Server{}, err

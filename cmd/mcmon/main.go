@@ -23,8 +23,10 @@ func main() {
 	baseURL := flag.String("base-url", envOr("MCMON_BASE_URL", "http://localhost:8080"), "Public base URL for SEO/sitemap")
 	adminToken := flag.String("admin-token", envOr("MCMON_ADMIN_TOKEN", ""), "Admin bearer/X-Admin-Token secret for maintenance endpoints")
 	workers := flag.Int("workers", 48, "Concurrent ping workers")
-	discoverPages := flag.Int("discover-pages", 0, "Run multi-source open discovery (number of RU catalog pages, e.g. 40) and exit")
-	discoverGlobal := flag.Bool("discover-global", true, "Include MIT open global server datasets during discovery")
+	discoverPages := flag.Int("discover-pages", 0, "Run multi-source open discovery (number of RU catalog pages, e.g. 28) and exit")
+	discoverTopg := flag.Int("discover-topg", 0, "Number of global topg.org pages to harvest (40 hosts/page, max 240)")
+	discoverGlobal := flag.Bool("discover-global", true, "Include open global APIs/datasets during discovery")
+	discoverQueueOnly := flag.Bool("discover-queue-only", false, "Only fill discovery_queue without bursting pings immediately")
 	flag.Parse()
 
 	if err := os.MkdirAll(filepath.Dir(*dbPath), 0o755); err != nil {
@@ -42,8 +44,8 @@ func main() {
 	defer stop()
 
 	// One-shot mass discovery mode
-	if *discoverPages > 0 {
-		sum := idx.DiscoverFromOpenSources(ctx, *discoverPages, *discoverGlobal)
+	if *discoverPages > 0 || *discoverTopg > 0 {
+		sum := idx.DiscoverExtended(ctx, *discoverPages, *discoverTopg, *discoverGlobal, !*discoverQueueOnly)
 		log.Printf("CLI discovery finished: %+v", sum)
 		return
 	}

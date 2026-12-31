@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#15803d" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c110e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#0b100e" media="(prefers-color-scheme: dark)">
   <title>__SEO_TITLE__</title>
   <meta name="description" content="__SEO_DESC__">
   <link rel="canonical" href="__SEO_CANONICAL__">
@@ -17,15 +17,15 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="__SEO_TITLE__">
   <meta name="twitter:description" content="__SEO_DESC__">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316a34a'/%3E%3Cpath d='M8 12h6v6H8zM18 12h6v6h-6zM13 18h6v6h-6z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316a34a'/%3E%3Cpath d='M8 10h6v6H8zM18 10h6v6h-6zM13 17h6v7h-6z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css?v=1.0">
+  <link rel="stylesheet" href="/static/styles.css?v=2.1">
   <script type="application/ld+json">__SEO_JSONLD__</script>
 </head>
 <body>
-  <a class="skip-link" href="#mainContent">Перейти к серверам</a>
+  <a class="skip-link" href="#mainContent">Перейти к содержимому</a>
 
   <header class="site-header">
     <div class="container header-inner">
@@ -42,9 +42,10 @@
 
       <nav class="main-nav" aria-label="Разделы сайта">
         <button type="button" class="nav-link active" data-nav="catalog" id="navCatalog">Сервера</button>
+        <button type="button" class="nav-link" data-nav="collections" id="navCollections">Подборки</button>
+        <button type="button" class="nav-link" data-nav="favorites" id="navFavorites">Избранное <span class="nav-badge" id="favNavBadge" hidden>0</span></button>
         <button type="button" class="nav-link" data-nav="check" id="navCheck">Проверка IP</button>
         <button type="button" class="nav-link" data-nav="add" id="navAdd">Добавить</button>
-        <button type="button" class="nav-link" data-nav="promote" id="navPromote">Продвижение</button>
       </nav>
 
       <div class="header-actions">
@@ -64,24 +65,33 @@
   <main id="mainContent" class="container page-main">
     <!-- ========== КАТАЛОГ ========== -->
     <section id="viewCatalog" class="view active" aria-labelledby="catalogTitle">
-      <div class="hero">
-        <div class="hero-main">
+      <div class="hero-card">
+        <div class="hero-left">
           <h1 id="catalogTitle">Сервера Майнкрафт</h1>
           <p class="hero-summary" id="heroSummary">
-            Загружаем актуальный рейтинг и онлайн...
+            Загружаем актуальный каталог серверов Java и Bedrock...
           </p>
-          <div class="hero-metrics" id="heroMetrics" aria-label="Краткая сводка"></div>
+          <div class="hero-kpis" id="heroKpis" aria-label="Сводка по каталогу"></div>
         </div>
 
-        <div class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-          </svg>
-          <input type="search" id="searchInput" placeholder="Поиск по названию, режиму или IP..." aria-label="Поиск серверов" autocomplete="off">
-          <kbd class="search-kbd" id="searchKbd" aria-hidden="true">/</kbd>
-          <button type="button" id="btnClearSearch" class="clear-btn" aria-label="Очистить поиск" hidden>
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-          </button>
+        <div class="hero-right">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input type="search" id="searchInput" placeholder="Поиск: название, режим или IP..." aria-label="Поиск серверов" autocomplete="off">
+            <kbd class="search-kbd" id="searchKbd" aria-hidden="true">/</kbd>
+            <button type="button" id="btnClearSearch" class="clear-btn" aria-label="Очистить поиск" hidden>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="quick-searches">
+            <span class="muted">Популярно:</span>
+            <button type="button" class="q-chip" data-quick-tag="anarchy">Анархия</button>
+            <button type="button" class="q-chip" data-quick-tag="smp">SMP</button>
+            <button type="button" class="q-chip" data-quick-tag="grief">Гриф</button>
+            <button type="button" class="q-chip" data-quick-tag="modded">С модами</button>
+          </div>
         </div>
       </div>
 
@@ -113,6 +123,7 @@
               <option value="online">По онлайну</option>
               <option value="votes">По голосам</option>
               <option value="latency">По пингу</option>
+              <option value="mirrors">Больше адресов</option>
               <option value="newest">Недавно добавлены</option>
             </select>
           </div>
@@ -137,11 +148,37 @@
       <nav id="pagination" class="pagination" aria-label="Страницы каталога"></nav>
     </section>
 
+    <!-- ========== ОТДЕЛЬНАЯ СТРАНИЦА СЕРВЕРА ========== -->
+    <section id="viewServer" class="view" hidden aria-live="polite">
+      <div id="serverPageRoot"></div>
+    </section>
+
+    <!-- ========== ПОДБОРКИ ========== -->
+    <section id="viewCollections" class="view" aria-labelledby="collectionsTitle" hidden>
+      <div class="subpage-head">
+        <h1 id="collectionsTitle">Подборки серверов</h1>
+        <p class="hero-summary">Тематические списки, которые собираются автоматически по живому онлайну, пингу и режимам.</p>
+      </div>
+      <div id="collectionsGrid" class="collections-grid"></div>
+    </section>
+
+    <!-- ========== ИЗБРАННОЕ ========== -->
+    <section id="viewFavorites" class="view" aria-labelledby="favoritesTitle" hidden>
+      <div class="subpage-head fav-head">
+        <div>
+          <h1 id="favoritesTitle">Избранные сервера</h1>
+          <p class="hero-summary">Ваши сохранённые проекты — хранятся прямо в браузере, без регистрации.</p>
+        </div>
+        <button type="button" class="btn-secondary" id="btnRefreshAllFavs" hidden>Обновить все</button>
+      </div>
+      <div id="favoritesList" class="server-list"></div>
+    </section>
+
     <!-- ========== ПРОВЕРИТЬ IP ========== -->
     <section id="viewCheck" class="view" aria-labelledby="checkTitle" hidden>
       <div class="subpage-head">
         <h1 id="checkTitle">Проверить сервер по IP</h1>
-        <p class="hero-summary">Узнайте, работает ли сервер прямо сейчас, сколько на нём игроков, какая версия и задержка.</p>
+        <p class="hero-summary">Мгновенная проверка любого сервера Java или Bedrock: онлайн, версия, пинг, соцсети и баннер.</p>
       </div>
 
       <form id="checkForm" class="check-bar">
@@ -175,13 +212,13 @@
     <section id="viewAdd" class="view" aria-labelledby="addTitle" hidden>
       <div class="subpage-head">
         <h1 id="addTitle">Добавить свой сервер</h1>
-        <p class="hero-summary">Размещение бесплатное. Карточка с графиком онлайна и голосованием появится сразу после проверки.</p>
+        <p class="hero-summary">Полностью бесплатно. Сервер получит отдельную страницу с графиком онлайна, соцсетями, баннером и голосованием.</p>
       </div>
 
       <div class="add-layout">
         <form id="addServerForm" class="form-card">
           <label class="field">
-            <span>Адрес сервера (IP или домен)</span>
+            <span>Адрес сервера (IP или домен) *</span>
             <input type="text" id="addAddress" placeholder="play.myserver.ru" required spellcheck="false" autocomplete="off">
           </label>
           <label class="field">
@@ -208,20 +245,48 @@
             </label>
           </div>
           <label class="field">
-            <span>Коротко о сервере</span>
+            <span>Описание</span>
             <textarea id="addDesc" rows="3" placeholder="Основные режимы, фишки, дата последнего вайпа..."></textarea>
           </label>
-          <button type="submit" class="btn-primary" id="btnAddServer">Добавить в список</button>
+
+          <div class="form-divider">Социальные сети и сайт (необязательно)</div>
+          <div class="field-pair">
+            <label class="field">
+              <span>Сайт</span>
+              <input type="text" id="addWebsite" placeholder="https://myserver.ru">
+            </label>
+            <label class="field">
+              <span>Discord</span>
+              <input type="text" id="addDiscord" placeholder="https://discord.gg/...">
+            </label>
+          </div>
+          <div class="field-pair">
+            <label class="field">
+              <span>Telegram</span>
+              <input type="text" id="addTelegram" placeholder="https://t.me/...">
+            </label>
+            <label class="field">
+              <span>VK</span>
+              <input type="text" id="addVK" placeholder="https://vk.com/...">
+            </label>
+          </div>
+          <label class="field">
+            <span>YouTube</span>
+            <input type="text" id="addYouTube" placeholder="https://youtube.com/@...">
+          </label>
+
+          <button type="submit" class="btn-primary" id="btnAddServer">Добавить в каталог</button>
           <div id="addFeedback" class="notice" role="status" aria-live="polite"></div>
         </form>
 
         <aside class="info-card">
-          <h2>Что удобно для владельцев</h2>
+          <h2>Что получает каждый сервер</h2>
           <ul class="benefits">
-            <li>Живой график онлайна собирается регулярно — игроки сразу видят активность вашего проекта.</li>
-            <li>Несколько адресов входа объединяются в одной карточке.</li>
-            <li>Голосование игроков помогает подниматься в рейтинге бесплатно.</li>
-            <li>Честная проверка онлайна защищает список от накруток.</li>
+            <li>Отдельную страницу с живым онлайном и кнопкой ручного обновления в один клик.</li>
+            <li>Историю онлайна за день, неделю, месяц и всё время.</li>
+            <li>Блок соцсетей (Discord, Telegram, VK, YouTube, сайт) — часть ссылок подтягивается сама из описания.</li>
+            <li>Живой SVG-баннер для сайта, форума или Discord.</li>
+            <li>Бесплатное голосование игроков и склейку зеркал в одну карточку.</li>
           </ul>
           <details class="bulk-details">
             <summary>Добавить сразу несколько серверов</summary>
@@ -247,83 +312,6 @@
         </aside>
       </div>
     </section>
-
-    <!-- ========== ПРОДВИЖЕНИЕ ========== -->
-    <section id="viewPromote" class="view" aria-labelledby="promoteTitle" hidden>
-      <div class="subpage-head">
-        <h1 id="promoteTitle">Продвижение сервера</h1>
-        <p class="hero-summary">Аккуратное выделение вашего проекта в каталоге — без мигающих баннеров и всплывающей рекламы.</p>
-      </div>
-
-      <div class="plans-grid">
-        <article class="plan-card" data-select-plan="start">
-          <div class="plan-name">Старт</div>
-          <div class="plan-price">190 ₽ <span>/ неделя</span></div>
-          <ul class="plan-list">
-            <li>Подъём выше обычных карточек в своей категории</li>
-            <li>Метка «Рекомендовано»</li>
-            <li>Живой график и объединение зеркал</li>
-          </ul>
-          <button type="button" class="btn-secondary" data-pick-plan="start">Выбрать тариф</button>
-        </article>
-
-        <article class="plan-card featured" data-select-plan="highlight">
-          <div class="plan-badge">Популярный</div>
-          <div class="plan-name">Выделение</div>
-          <div class="plan-price">490 ₽ <span>/ месяц</span></div>
-          <ul class="plan-list">
-            <li>Выделенная карточка с золотистым акцентом</li>
-            <li>Приоритет в выдаче и по режиму</li>
-            <li>Поддержка нескольких IP в одной карточке</li>
-          </ul>
-          <button type="button" class="btn-primary" data-pick-plan="highlight">Выбрать тариф</button>
-        </article>
-
-        <article class="plan-card" data-select-plan="top">
-          <div class="plan-name">Главный топ</div>
-          <div class="plan-price">1 290 ₽ <span>/ месяц</span></div>
-          <ul class="plan-list">
-            <li>Закрепление в верхней части главной страницы</li>
-            <li>Максимальный охват игроков из России и СНГ</li>
-            <li>Помощь с описанием и тегами проекта</li>
-          </ul>
-          <button type="button" class="btn-secondary" data-pick-plan="top">Выбрать тариф</button>
-        </article>
-      </div>
-
-      <form id="boostForm" class="form-card boost-form">
-        <h2>Оставить заявку на размещение</h2>
-        <div class="field-pair">
-          <label class="field">
-            <span>Адрес сервера</span>
-            <input type="text" id="boostAddress" placeholder="play.myserver.ru" required spellcheck="false" autocomplete="off">
-          </label>
-          <label class="field">
-            <span>Выбранный тариф</span>
-            <select id="boostPlan" name="boostPlan" class="brand-select">
-              <button><selectedcontent></selectedcontent></button>
-              <option value="start">Старт — 190 ₽ / неделя</option>
-              <option value="highlight" selected>Выделение — 490 ₽ / месяц</option>
-              <option value="top">Главный топ — 1 290 ₽ / месяц</option>
-            </select>
-          </label>
-        </div>
-        <div class="field-pair">
-          <label class="field">
-            <span>Контакт для связи (Telegram или почта)</span>
-            <input type="text" id="boostContact" placeholder="@username или mail@example.com" required>
-          </label>
-          <label class="field">
-            <span>Комментарий</span>
-            <input type="text" id="boostComment" placeholder="Необязательно: даты вайпа, пожелания">
-          </label>
-        </div>
-        <div>
-          <button type="submit" class="btn-primary" id="btnBoostSubmit">Отправить заявку</button>
-        </div>
-        <div id="boostFeedback" class="notice" role="status" aria-live="polite"></div>
-      </form>
-    </section>
   </main>
 
   <footer class="site-footer">
@@ -339,7 +327,7 @@
           </span>
           <span class="brand-name">МайнИндекс</span>
         </a>
-        <p class="footer-note">Каталог серверов Minecraft Java и Bedrock с живым онлайном, честным рейтингом и графиками посещаемости.</p>
+        <p class="footer-note">Бесплатный каталог серверов Minecraft Java и Bedrock с живым онлайном, страницами проектов, соцсетями, баннерами и голосованием.</p>
       </div>
 
       <div class="footer-col">
@@ -359,9 +347,10 @@
       <div class="footer-col">
         <h3>Разделы</h3>
         <div class="footer-links col">
-          <a href="/check" data-nav="check">Проверить сервер по IP</a>
-          <a href="/add" data-nav="add">Добавить свой сервер</a>
-          <a href="/promote" data-nav="promote">Продвижение проекта</a>
+          <a href="/collections" data-nav="collections">Подборки серверов</a>
+          <a href="/favorites" data-nav="favorites">Избранное</a>
+          <a href="/check" data-nav="check">Проверить IP</a>
+          <a href="/add" data-nav="add">Добавить сервер</a>
         </div>
       </div>
     </div>
@@ -371,27 +360,8 @@
     </div>
   </footer>
 
-  <!-- Карточка сервера -->
-  <dialog id="serverDialog" class="server-dialog" closedby="any" aria-labelledby="dlgTitle">
-    <div class="dlg-head">
-      <div class="dlg-identity">
-        <div id="dlgIcon" class="srv-avatar lg"></div>
-        <div class="dlg-titles">
-          <h2 id="dlgTitle" class="dlg-title">Загрузка...</h2>
-          <div id="dlgSub" class="dlg-sub"></div>
-        </div>
-      </div>
-      <button type="button" class="close-btn" id="btnCloseDialog" aria-label="Закрыть">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-          <path d="M18 6 6 18M6 6l12 12"/>
-        </svg>
-      </button>
-    </div>
-    <div id="dlgBody" class="dlg-body"></div>
-  </dialog>
-
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js?v=1.0" type="module"></script>
+  <script src="/static/app.js?v=2.1" type="module"></script>
 </body>
 </html>
